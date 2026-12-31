@@ -1,7 +1,9 @@
-# Android Auto+
+# Android Auto+  增加了中国的carlife协议、carwith协议
 
 > [!NOTE]
 > Yes, this is almost entirely written by an LLM. Do with that what you will.
+> 本项目fork自 SensusAndroidAutoPlus， 没有任何的其他更改，只添加了carlife协议， 并且在我自己的volvo v60 2020款 T5车机上实测了。
+> 有需要的朋友可以自己下载去玩。
 
 Android Auto on the full screen of Volvo Sensus head units with software 3.2, by cable or Wi-Fi, with picture, touch, music and spoken directions,
 and the song or the next turn on the driver display.
