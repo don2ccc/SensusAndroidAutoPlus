@@ -1,54 +1,91 @@
-# Android Auto+  增加了中国的carlife协议、carwith协议
+# Android Auto+
 
-> [!NOTE]
-> Yes, this is almost entirely written by an LLM. Do with that what you will.
-> 本项目fork自 SensusAndroidAutoPlus， 没有任何的其他更改，只添加了carlife协议， 并且在我自己的volvo v60 2020款 T5车机上实测了。
-> 有需要的朋友可以自己下载去玩。
+> **中文说明在前，English follows below.**
+>
+> **这是原项目 [aaayd/SensusAndroidAutoPlus](https://github.com/aaayd/SensusAndroidAutoPlus) 的一个 fork。** 原项目提供 Volvo Sensus 车机上的 Android Auto；本 fork 增加了百度 CarLife+ 和小米 CarWith（CarLife 插件）的兼容支持，面向中国大陆使用场景。手机或使用环境不支持 Android Auto 时，可尝试选择 CarLife 手机互联模式。Android Auto 原有功能保持不变。
 
-Android Auto on the full screen of Volvo Sensus head units with software 3.2, by cable or Wi-Fi, with picture, touch, music and spoken directions,
-and the song or the next turn on the driver display.
-With the phone link set to **CarLife** the same app also works with Baidu CarLife+ over Wi-Fi.
-It is an app of its own and changes nothing in the car's system.
+Android Auto+ 可在 Volvo Sensus IHU 3.2 车机上运行，支持 Android Auto 有线或 Wi-Fi 连接。选择 **CarLife** 手机互联后，还可以通过 Wi-Fi 连接运行百度 CarLife+ 或小米 CarWith CarLife 插件的手机，支持画面显示、触控、音乐和语音导航。它是独立应用，不会修改车辆系统。
 
 > [!CAUTION]
-> **Installing unofficial software can permanently damage your car's head unit.** This software is provided as is, with no warranty. You use it entirely at your own risk, and the authors accept no responsibility for any damage.
+> **安装非官方软件可能导致车机永久损坏。** 软件按“现状”提供，不提供任何保证；安装和使用风险由你自行承担，作者不对可能造成的损坏负责。
 >
-> **It is for the IHU 3.2 only.** [About the 3.0 and 3.1](docs/DETAILS.md#the-ihu-30-and-31)
->
-> Apps have full access to the head unit. Only install apps from people you trust.
+> 本项目面向 **Sensus IHU 3.2**。请先阅读[关于 IHU 3.0 和 3.1 的说明](docs/DETAILS.md#the-ihu-30-and-31)。应用可以访问车机的全部内容，请只安装你信任的软件。
 
 > [!IMPORTANT]
-> **This project is not affiliated with Volvo or Google in any way**, and **no Volvo VBF files or firmware are included or will be provided.** "Android Auto" is a trademark of Google.
+> **本项目与 Volvo 或 Google 均无关联。** 仓库不包含 Volvo 固件。“Android Auto”是 Google 的商标。
 
-## How to connect
+## 功能（最新版本 v3.6.1）
 
-You need a Sensus **IHU 3.2** that has the car's own Android Auto, and an Android phone with Android Auto set up.
+- **Android Auto：** 保持原项目的有线和 Wi-Fi 使用方式。
+- **CarLife 手机互联：** 在车机设置中将 **Phone link（手机互联）** 设为 **CarLife**，即可通过 Wi-Fi 连接百度 CarLife+，或小米 CarWith 中的 CarLife 插件。无需 USB 数据线或蓝牙。
+- **连接步骤：** 在手机上打开 CarLife+（或 CarWith 的 CarLife 插件），停留在等待车辆连接的页面并开启手机热点；让车机连接该热点，然后打开 Android Auto+。
+- **9 英寸竖屏车机：** 应用会向手机请求 **768×1024** 竖屏画面。手机应用是否能按竖屏布局显示取决于手机端；CarWith 有竖屏选项，百度 CarLife+ 目前不支持。
+- **仪表盘显示限制：** CarLife 使用单路视频流，因此驾驶员显示屏只显示歌曲名称和歌手，不显示地图或转向提示卡。
 
-1. Install Android Auto+ with [Homebrew](https://github.com/aaayd/SPAppstore).
-2. Turn off auto-launch of the car's own Android Auto. On an IHU 3.0 there is [a build that does without this](docs/DETAILS.md#beside-the-cars-own-android-auto).
+更多设置、日志、证书及自行构建说明见[详细文档](docs/DETAILS.md)。CarLife/CarWith 研究记录见[协议说明](docs/XIAOMI_PROJECTION_RESEARCH.md)。
 
-**By cable:** plug the phone in with a data cable, in the socket that the car's own Android Auto uses, unlock it, and open Android Auto+. If nothing happens, try the car's other USB socket. Accept what the phone asks the first time.
+## 安装
 
-**By Wi-Fi:** let the car join the phone's hotspot, tap *Start head unit server* in the phone's Android Auto settings, and open Android Auto+. That menu item
-has to be [unlocked once](docs/DETAILS.md#wi-fi-once-on-the-phone).
+1. 从[最新版本 v3.6.1](https://github.com/don2ccc/SensusAndroidAutoPlus/releases/tag/v3.6.1)下载 `AndroidAutoPlus_v3.6.1.vbf`（[直接下载](https://github.com/don2ccc/SensusAndroidAutoPlus/releases/download/v3.6.1/AndroidAutoPlus_v3.6.1.vbf)）。
+2. 将 `.vbf` 放在 USB 随身碟的文件夹中，例如 `AAProdigy/`。**不要将 `.vbf` 放在 USB 根目录**：车辆自带的软件更新可能会将它误判为 Gracenote 更新，导致应用图标未安装。
+3. 在车机 Homebrew 中选择 **Repositories → Install from USB**，并按提示安装。
 
-**With CarLife (Wi-Fi only):** in Settings, set *Phone link* to *CarLife*. On the phone, open Baidu CarLife+ (or the CarLife plugin inside Xiaomi CarWith) and stay on the page where it waits for the car, with the phone's hotspot on. Let the car join that hotspot, then open Android Auto+. No cable and no Bluetooth are needed: the phone listens on its ports (`7240` to `9440`) and the app connects to it over the network. Music, spoken directions and touch work as with Android Auto.
+此安装会替换现有的 Android Auto+（使用相同的应用 ID）。本版本的 `sw_version` 为 **DP**（上游 3.6.0 为 **DN**）。
 
-CarLife sends a single video stream, so there is no separate map for the driver display; the song title and artist still show there, but no map or turn card. On the 9-inch portrait unit the app asks the phone for a portrait picture (768x1024); whether the phone lays its UI out vertically depends on the phone's app (CarWith has a portrait option, Baidu CarLife+ does not).
+感谢 **Joker** 提供 IHU 3.0/3.1 实现，并为驾驶员显示屏（DIM）带来地图显示。
 
-Settings, logs, the certificate and building it yourself: [docs/DETAILS.md](docs/DETAILS.md). The phone's side can be tested from a PC with `tests/carlife_probe.py`; notes on CarLife and CarWith are in [docs/XIAOMI_PROJECTION_RESEARCH.md](docs/XIAOMI_PROJECTION_RESEARCH.md).
+## 致谢与许可
 
-## Thank you
+- [OpenAuto Prodigy](https://github.com/mrmees/openauto-prodigy) 和 [open-android-auto](https://github.com/mrmees/open-android-auto)，由 mrmees 开发；本应用基于其工作并复用了车机证书
+- [aasdk](https://github.com/opencardev/aasdk) 和 [openauto](https://github.com/opencardev/openauto)，由 opencardev 开发
+- [OpenIHU](https://github.com/x119/OpenIHU)（X119）和 [sensus-sdk](https://github.com/sls13n/sensus-sdk)（sls13n）
+- [FFmpeg](https://ffmpeg.org)、[BearSSL](https://bearssl.org) 和 Google [Material Symbols](https://github.com/google/material-design-icons)
+- CarLife 协议参考：[carone](https://github.com/taksssss/carone)（taksssss）和 [QPlay](https://github.com/deku772/QPlay)（deku772）
 
-A big thank you to **Joker**, for his IHU 3.0 and 3.1 implementation and for bringing maps to the driver display (DIM).
+完整第三方组件与许可证见 [THIRD-PARTY.md](THIRD-PARTY.md)。Android Auto+ 使用 [GPL 3.0](LICENSE) 许可。
 
-## Credits
+---
 
-- [OpenAuto Prodigy](https://github.com/mrmees/openauto-prodigy) and [open-android-auto](https://github.com/mrmees/open-android-auto) by mrmees, which this app is made after, and whose head unit certificate it reuses
+# Android Auto+ (English)
+
+> **This project is a fork of the original [aaayd/SensusAndroidAutoPlus](https://github.com/aaayd/SensusAndroidAutoPlus).** The original project brings Android Auto to Volvo Sensus head units. This fork adds compatibility with Baidu CarLife+ and Xiaomi CarWith (through its CarLife plugin), with users in mainland China in mind. If Android Auto is unavailable on your phone or in your use case, try the CarLife phone-link mode. The existing Android Auto behavior is unchanged.
+
+Android Auto+ runs on Volvo Sensus IHU 3.2 head units and supports Android Auto by cable or Wi-Fi. With **CarLife** selected as the phone link, it can also connect over Wi-Fi to a phone running Baidu CarLife+ or the CarLife plugin in Xiaomi CarWith, with video, touch, music and spoken directions. It is a standalone app and does not modify the car's system.
+
+> [!CAUTION]
+> **Installing unofficial software can permanently damage your head unit.** This software is provided as is, with no warranty. You use it entirely at your own risk, and the authors accept no responsibility for any damage.
+>
+> This project targets **Sensus IHU 3.2**. Read [About the IHU 3.0 and 3.1](docs/DETAILS.md#the-ihu-30-and-31) first. Apps have full access to the head unit; only install software from people you trust.
+
+> [!IMPORTANT]
+> **This project is not affiliated with Volvo or Google.** No Volvo firmware is included. “Android Auto” is a trademark of Google.
+
+## Features (latest release: v3.6.1)
+
+- **Android Auto:** The original wired and Wi-Fi behavior remains unchanged.
+- **CarLife phone link:** In the head unit settings, set **Phone link** to **CarLife** to connect over Wi-Fi to Baidu CarLife+ or the CarLife plugin in Xiaomi CarWith. No USB cable or Bluetooth is needed.
+- **How to connect:** Open CarLife+ (or the CarLife plugin in CarWith) on the phone and leave it on the screen waiting for the car, with the phone hotspot enabled. Let the car join that hotspot, then open Android Auto+.
+- **9-inch portrait head unit:** The app requests a **768×1024** portrait picture. Whether the phone app lays out its UI vertically depends on the app: CarWith has a portrait option; Baidu CarLife+ currently does not.
+- **Driver display limitation:** CarLife uses a single video stream, so the driver display shows the song title and artist but no map or turn card.
+
+See [the detailed documentation](docs/DETAILS.md) for settings, logs, certificates and building the app. See the [protocol notes](docs/XIAOMI_PROJECTION_RESEARCH.md) for CarLife/CarWith research.
+
+## Installation
+
+1. Download `AndroidAutoPlus_v3.6.1.vbf` from the [latest release](https://github.com/don2ccc/SensusAndroidAutoPlus/releases/tag/v3.6.1) ([direct download](https://github.com/don2ccc/SensusAndroidAutoPlus/releases/download/v3.6.1/AndroidAutoPlus_v3.6.1.vbf)).
+2. Put the `.vbf` in a folder on a USB stick, for example `AAProdigy/`. **Do not put the `.vbf` in the USB root**: the car's own software updater may mistake it for a Gracenote update, and the app icon will not be installed.
+3. In Homebrew on the head unit, select **Repositories → Install from USB** and follow the prompts.
+
+This replaces the existing Android Auto+ installation (same application ID). The `sw_version` of this build is **DP** (upstream 3.6.0 was **DN**).
+
+Thanks to **Joker** for the IHU 3.0/3.1 implementation and for bringing maps to the driver display (DIM).
+
+## Credits and license
+
+- [OpenAuto Prodigy](https://github.com/mrmees/openauto-prodigy) and [open-android-auto](https://github.com/mrmees/open-android-auto) by mrmees, which this app builds on and whose head-unit certificate it reuses
 - [aasdk](https://github.com/opencardev/aasdk) and [openauto](https://github.com/opencardev/openauto) by opencardev
 - [OpenIHU](https://github.com/x119/OpenIHU) by X119 and [sensus-sdk](https://github.com/sls13n/sensus-sdk) by sls13n
-- [FFmpeg](https://ffmpeg.org) by its developers: the decoder of the map, and the tables for the music
-- [BearSSL](https://bearssl.org) by Thomas Pornin, and Google's [Material Symbols](https://github.com/google/material-design-icons)
-- For the CarLife support: [carone](https://github.com/taksssss/carone) by taksssss and [QPlay](https://github.com/deku772/QPlay) by deku772, used as protocol references only
+- [FFmpeg](https://ffmpeg.org), [BearSSL](https://bearssl.org), and Google's [Material Symbols](https://github.com/google/material-design-icons)
+- CarLife protocol references: [carone](https://github.com/taksssss/carone) by taksssss and [QPlay](https://github.com/deku772/QPlay) by deku772
 
-Everything in full, with licences: [THIRD-PARTY.md](THIRD-PARTY.md). Android Auto+ is under the [GPL 3.0](LICENSE).
+See [THIRD-PARTY.md](THIRD-PARTY.md) for full third-party notices and licenses. Android Auto+ is licensed under [GPL 3.0](LICENSE).
