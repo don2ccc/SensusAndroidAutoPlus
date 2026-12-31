@@ -28,9 +28,9 @@ enum { M_HELLO = 0x18001, M_DEVICE = 0x18003, M_PAUSE = 0x1800e, M_CHANNEL = 0x1
 enum { R_VERSION = 0x10002, R_MD_INFO = 0x10004, R_VIDEO_INIT = 0x10008, R_PROOF = 0x10049, R_AUTH = 0x1004b, R_ENCRYPT_READY = 0x10051,
        R_RSA = 0x1006a, R_SEED = 0x1006c, R_MD_ENCRYPT = 0x1006e, R_MODULE_STATUS = 0x10026, R_MEDIA_INFO = 0x10035, R_PROGRESS = 0x10036 };
 
-#define AVC_CAP (768 * 1024)
-#define AU_CAP (512 * 1024)
-#define DEC_CAP (512 * 1024)
+#define AVC_CAP (1024 * 1024)
+#define AU_CAP (1024 * 1024)
+#define DEC_CAP (640 * 1024)      /* the phone may send a video chunk of up to 600 KiB; decrypted in one piece */
 #define PCM_CAP (64 * 1024)
 #define CFG_CAP 1024
 #define TEXT_CAP 512
@@ -53,7 +53,9 @@ struct carlife {
   u8 key[32];
   int key_len;
   int video_crypto;                             /* 0 unknown, 1 AES, 2 plaintext */
+  int video_pad;                                /* with video_crypto 1: 1 PKCS#7 padding, 0 whole blocks only */
   int video_warned;
+  u32 video_chunks;
   u32 vw, vh, vfps;
   int music_running;                            /* -1 unknown, 1 playing, 0 paused (0x10026 module 3) */
   /* buffers */
@@ -718,7 +720,15 @@ static void on_audio(carlife *c, int stream, u32 msgid, const u8 *body, u32 n)
   }
 }
 
-/* ---- video chunk handling ---- */
+/* ---- video chunk handling ----
+ * The phone splits the H.264 stream into chunks that do not follow NAL boundaries: only a chunk that happens to
+ * start with a start code can be recognised by looking at its first bytes. Once the channel is known to be AES/ECB
+ * every chunk is decrypted, also the ones in the middle of a NAL (see tests/carlife_probe.py and carone's
+ * decryptVideo: "帧中间的分片不一定以起始码开头：已确认加密时无脑按 PKCS5 解"). */
+static int annexb_head(const u8 *p, u32 n)
+{
+  return n >= 3 && p[0] == 0 && p[1] == 0 && (p[2] == 1 || (n >= 4 && p[2] == 0 && p[3] == 1));
+}
 static void on_video(carlife *c, u32 msgid, const u8 *body, u32 n, u32 ts)
 {
   (void)ts;
@@ -726,24 +736,48 @@ static void on_video(carlife *c, u32 msgid, const u8 *body, u32 n, u32 ts)
     char line[96]; fmt(line, sizeof line, "[cl] VIDEO message 0x%x %u B", msgid, n); c_log(c, 2, line);
     return;
   }
+  if (!n) return;
+  if (!c->video_chunks++) {
+    char line[128];
+    fmt(line, sizeof line, "[cl] the first video chunk has come (%u bytes)", n);
+    c_log(c, 1, line);
+  }
   const u8 *data = body; u32 dn = n;
-  if (c->video_crypto != 2 && n >= 16) {
-    int looks_plain = (n >= 4 && body[0] == 0 && body[1] == 0 && (body[2] == 1 || (body[2] == 0 && body[3] == 1))) ||
-                      (n >= 3 && body[0] == 0 && body[1] == 0 && body[2] == 1);
-    if (looks_plain && c->video_crypto == 0) { c->video_crypto = 2; c_log(c, 1, "[cl] the video channel is plaintext"); }
-    else if (c->video_crypto != 2 && c->encrypted && c->key_len && (n & 15) == 0 && n <= c->dec_cap) {
-      u32 k = aes_decrypt(c->key, c->key_len, body, n, c->dec, c->dec_cap, 1);
-      if (k && c->dec[0] == 0 && c->dec[1] == 0 && (c->dec[2] == 1 || (c->dec[2] == 0 && k > 3 && c->dec[3] == 1))) { data = c->dec; dn = k; c->video_crypto = 1; }
-      else {
-        k = aes_decrypt(c->key, c->key_len, body, n, c->dec, c->dec_cap, 0);
-        if (k && c->dec[0] == 0 && c->dec[1] == 0 && (c->dec[2] == 1 || (c->dec[2] == 0 && k > 3 && c->dec[3] == 1))) { data = c->dec; dn = k; c->video_crypto = 1; }
-        else if (c->video_crypto == 1 && !c->video_warned) { c->video_warned = 1; c_log(c, 1, "[cl] a video chunk did not begin with a start code; still decrypting"); }
+  if (c->video_crypto == 0) {
+    if (annexb_head(body, n)) {
+      c->video_crypto = 2;
+      c_log(c, 1, "[cl] the video channel is plaintext");
+    } else if (c->encrypted && c->key_len) {
+      if ((n & 15) == 0 && n <= c->dec_cap) {
+        u32 k = aes_decrypt(c->key, c->key_len, body, n, c->dec, c->dec_cap, 1);
+        if (k && annexb_head(c->dec, k)) { c->video_pad = 1; data = c->dec; dn = k; }
+        else {
+          k = aes_decrypt(c->key, c->key_len, body, n, c->dec, c->dec_cap, 0);
+          if (k && annexb_head(c->dec, k)) { c->video_pad = 0; data = c->dec; dn = k; }
+        }
+        if (data != body) {
+          c->video_crypto = 1;
+          c_log(c, 1, c->video_pad ? "[cl] the video channel is AES/ECB, PKCS#7 padding" : "[cl] the video channel is AES/ECB, whole blocks");
+        }
       }
-    } else if (c->video_crypto == 1 && c->encrypted && c->key_len && (n & 15) == 0 && n <= c->dec_cap) {
-      u32 k = aes_decrypt(c->key, c->key_len, body, n, c->dec, c->dec_cap, 1);
+    }
+  } else if (c->video_crypto == 1) {
+    /* already known to be ciphertext: decrypt every chunk, with or without a start code at its front */
+    if ((n & 15) == 0 && n <= c->dec_cap) {
+      u32 k = c->video_pad ? aes_decrypt(c->key, c->key_len, body, n, c->dec, c->dec_cap, 1) : 0;
       if (!k) k = aes_decrypt(c->key, c->key_len, body, n, c->dec, c->dec_cap, 0);
       if (k) { data = c->dec; dn = k; }
+      else if (!c->video_warned) { c->video_warned = 1; c_log(c, 1, "[cl] a video chunk did not decrypt; it is passed on as it is"); }
+    } else if (!c->video_warned) {
+      char line[160];
+      c->video_warned = 1;
+      fmt(line, sizeof line, "[cl] a video chunk of %u bytes cannot be decrypted (not a multiple of 16 or too large); passed on as it is", n);
+      c_log(c, 1, line);
     }
+  }
+  if (c->video_crypto == 0 && c->encrypted && c->key_len && !c->video_warned && (n & 15) != 0) {
+    c->video_warned = 1;
+    c_log(c, 1, "[cl] a video chunk is not a multiple of 16 bytes and has no start code: passed on as it is");
   }
   c->last_video_ms = c_ms(c);
   avc_append(c, data, dn);
