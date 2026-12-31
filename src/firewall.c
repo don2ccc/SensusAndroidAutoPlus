@@ -32,7 +32,9 @@ int firewall_permit(int port)                          /* outgoing TCP to this p
   static const u32 high[2] = { 0xffffffffu, 0xffffffffu };
   static const wchar_t name[] = L"AAProdigy";
   static HANDLE engine;                                /* open: the rule is in force */
-  if (engine) return 0;
+  static int ports[16], many;                          /* the ports the rule covers: Android Auto has one, CarLife seven */
+  for (int i = 0; i < many; i++) if (ports[i] == port) return 0;
+  if (engine && many >= (int)(sizeof ports / sizeof *ports)) return 0;
   HANDLE d = dll_load("fwpuclnt.dll");
   open_fn open_it = dll_function(d, "FwpmEngineOpen0");
   close_fn close_it = dll_function(d, "FwpmEngineClose0");
@@ -46,8 +48,11 @@ int firewall_permit(int port)                          /* outgoing TCP to this p
   u32 id[2] = { 0, 0 };
   memset(&session, 0, sizeof session); memset(&layer, 0, sizeof layer); memset(&rule, 0, sizeof rule); memset(when, 0, sizeof when);
   session.name = session.text = name; session.flags = 1;     /* dynamic */
-  DWORD e = open_it(0, 10, 0, &session, &engine);
-  if (e) { engine = 0; LOGE("[net] the firewall cannot be spoken to: %x", e); return (int)e; }
+  DWORD e = 0;
+  if (!engine) {
+    e = open_it(0, 10, 0, &session, &engine);
+    if (e) { engine = 0; LOGE("[net] the firewall cannot be spoken to: %x", e); return (int)e; }
+  }
   layer.key = OUR_SUBLAYER; layer.name = layer.text = name; layer.weight = 0xffff;
   e = add_layer(engine, &layer, 0);
   if (e == 0x80320009u) e = 0;                         /* there already */
@@ -63,6 +68,7 @@ int firewall_permit(int port)                          /* outgoing TCP to this p
     e = add_rule(engine, &rule, 0, id);
   }
   LOG("[net] leave for connections to port %d: %x (0 is good), rule %u", port, e, id[0]);
-  if (e) { close_it(engine); engine = 0; }
-  return (int)e;
+  if (e) { if (!many) { close_it(engine); engine = 0; } return (int)e; }
+  if (many < (int)(sizeof ports / sizeof *ports)) ports[many++] = port;
+  return 0;
 }

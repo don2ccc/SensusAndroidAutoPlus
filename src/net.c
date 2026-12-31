@@ -109,9 +109,9 @@ static int ready_to(u32 s, int write, u32 ms)          /* 1 ready, 0 not yet, -1
   return r < 0 || (r && !a.count) ? -1 : r > 0;
 }
 
-static u32 try_to(u32 ip, u32 ms, int *why)
+static u32 try_port(u32 ip, int port, u32 ms, int *why)
 {
-  address a = { 2, (WORD)(PORT >> 8 | (PORT & 255) << 8), ip, { 0, 0 } };
+  address a = { 2, (WORD)((port >> 8) | ((port & 255) << 8)), ip, { 0, 0 } };
   u32 on = 1;
   u32 s = n.socket(2, 1, 6);
   *why = 0;
@@ -131,6 +131,7 @@ static u32 try_to(u32 ip, u32 ms, int *why)
   n.option(s, 0xFFFF, 0x1002, &room, 4);               /* SO_RCVBUF */
   return s;                                            /* it stays non-blocking */
 }
+static u32 try_to(u32 ip, u32 ms, int *why) { return try_port(ip, PORT, ms, why); }
 
 /* The unit's firewall stops an app's connections with 10013. The rule of firewall.c should do for one inside the Wi-Fi network.
  * If it does not, the address is registered with the unit's framework as well: first in the form that is known to work, then with
@@ -292,4 +293,198 @@ void net_close(void)
   for (; i < 60 && __atomic_load_n(&sock_users, __ATOMIC_SEQ_CST) > 0; i++) Sleep(10);
   if (i == 60 && __atomic_load_n(&sock_users, __ATOMIC_SEQ_CST) > 0) LOGE("[net] closing socket with active user after 600 ms");
   n.close(s);
+}
+
+/* ---- CarLife: the phone listens on seven ports (7240 .. 9440) and the head unit connects to each ----
+ * All sockets here are non-blocking. The caller keeps the descriptors and reads with cl_net_recv after cl_net_wait. */
+static u32 permit_open(u32 ip, int port, u32 ms, int *why)
+{
+  u32 s = try_port(ip, port, ms, why);
+  if (s == NONE && *why == 10013) {                    /* the unit's firewall refuses: register the phone as with port 5277 */
+    const u8 *p = (const u8 *)&ip;
+    char host[48];
+    firewall_permit(port);
+    fmt(host, sizeof host, "%d.%d.%d.%d", p[0], p[1], p[2], p[3]);
+    LOG("[net] the unit's firewall refuses port %d: registering the phone's address", port);
+    if (permit_ask(host)) s = try_port(ip, port, ms, why);
+    if (s == NONE && *why == 10013) {
+      fmt(host, sizeof host, "%d.%d.%d.%d:%d", p[0], p[1], p[2], p[3], port);
+      if (permit_ask(host)) s = try_port(ip, port, ms, why);
+    }
+  }
+  return s;
+}
+
+/* one port of the phone; NONE if it could not be reached, *why says why */
+u32 cl_net_dial(u32 ip, int port, u32 ms, int *why)
+{
+  load();
+  *why = 0;
+  if (!n.ok) { *why = -1; return NONE; }
+  firewall_permit(port);
+  return permit_open(ip, port, ms, why);
+}
+int cl_net_recv(u32 s, void *p, int cap)              /* > 0 bytes, 0 nothing yet, -1 closed or broken */
+{
+  if (!n.ok || s == NONE || cap <= 0) return -1;
+  int k = n.recv(s, p, cap, 0);
+  if (k > 0) return k;
+  if (k == 0) return -1;
+  int e = n.error();
+  return e == 10035 || e == 10004 ? 0 : -1;
+}
+int cl_net_send(u32 s, const void *p, int len, u32 ms) /* bytes taken, -1 broken */
+{
+  const u8 *b = (const u8 *)p;
+  int sent = 0;
+  u32 start = GetTickCount();
+  if (!n.ok || s == NONE) return -1;
+  while (sent < len) {
+    int k = n.send(s, b + sent, len - sent, 0);
+    if (k > 0) { sent += k; continue; }
+    if (k < 0) {
+      int e = n.error();
+      if (e == 10035 || e == 10004) {
+        u32 used = GetTickCount() - start;
+        if (used >= ms) break;
+        int r = ready_to(s, 1, ms - used);
+        if (r <= 0) { if (r < 0) return -1; break; }
+        continue;
+      }
+      return -1;
+    }
+  }
+  return sent;
+}
+void cl_net_close(u32 s) { if (n.ok && s != NONE) n.close(s); }
+int cl_net_wait(const u32 *s, int how_many, u32 *ready, int most, u32 ms)
+{
+  set rd;
+  if (!n.ok || how_many <= 0) return 0;
+  rd.count = 0;
+  for (int i = 0; i < how_many && rd.count < 64; i++) if (s[i] != NONE) rd.s[rd.count++] = s[i];
+  if (!rd.count) return 0;
+  long t[2] = { (long)(ms / 1000), (long)(ms % 1000 * 1000) };
+  int r = n.select(0, &rd, 0, 0, t);
+  if (r <= 0) return 0;
+  int out = 0;
+  for (u32 i = 0; i < rd.count && out < most; i++) ready[out++] = rd.s[i];
+  return out;
+}
+
+/* ---- discovery for CarLife ---- */
+static int probe_one(u32 ip, int *why) { int e = 0; u32 s = permit_open(ip, 7240, 700, &e); if (why) *why = e; if (s == NONE) return 0; n.close(s); return 1; }
+
+/* parallel probes of up to 48 addresses for port 7240; 1 and *hit when one answers */
+static int probe_many(const u32 *ip, int count, u32 ms, u32 *hit)
+{
+  static u32 so[48], at[48];
+  int ns = 0;
+  u32 on = 1;
+  for (int i = 0; i < count && ns < 48; i++) {
+    if (!ip[i]) continue;
+    u32 s = n.socket(2, 1, 6);
+    if (s == NONE) continue;
+    n.ioctl(s, (long)FIONBIO, &on);
+    address a = { 2, (WORD)((7240 >> 8) | ((7240 & 255) << 8)), ip[i], { 0, 0 } };
+    int c = n.connect(s, &a, 16), e = c ? n.error() : 0;
+    if (!c) { *hit = ip[i]; n.close(s); for (int k = 0; k < ns; k++) n.close(so[k]); return 1; }
+    if (e == 10035) { so[ns] = s; at[ns] = ip[i]; ns++; }
+    else n.close(s);
+  }
+  if (!ns) return 0;
+  u32 start = GetTickCount();
+  while (ns > 0 && GetTickCount() - start < ms) {
+    set wr, ex;
+    wr.count = 0; ex.count = 0;
+    for (int i = 0; i < ns && i < 64; i++) { wr.s[wr.count++] = so[i]; ex.s[ex.count++] = so[i]; }
+    long t[2] = { 0, (long)((ms - (GetTickCount() - start)) * 1000) };
+    int r = n.select(0, 0, &wr, &ex, t);
+    if (r <= 0) break;
+    for (int k = 0; k < ns; k++) {
+      int ready = 0;
+      for (u32 j = 0; j < wr.count; j++) if (wr.s[j] == so[k]) ready = 1;
+      for (u32 j = 0; j < ex.count; j++) if (ex.s[j] == so[k]) ready = 1;
+      if (!ready) continue;
+      int err = 1, len = 4;
+      n.get_option(so[k], 0xFFFF, 0x1007, &err, &len);
+      if (!err) {
+        *hit = at[k];
+        for (int i = 0; i < ns; i++) n.close(so[i]);
+        return 1;
+      }
+      n.close(so[k]);
+      so[k] = so[ns - 1]; at[k] = at[ns - 1]; ns--; k--;
+    }
+  }
+  for (int i = 0; i < ns; i++) n.close(so[i]);
+  return 0;
+}
+
+static int scan_subnet(u32 around, u32 *hit)
+{
+  u32 base = around & 0xFFFFFF00u;
+  if (!is_private(around)) return 0;
+  u32 batch[48];
+  for (int first = 1; first <= 254; first += 48) {
+    int n_ = 0;
+    for (int i = first; i <= 254 && i < first + 48; i++) batch[n_++] = base | (u32)i;
+    if (probe_many(batch, n_, 350, hit)) return 1;
+  }
+  return 0;
+}
+
+/* Looks for a phone whose CarLife command port 7240 is open. 1: *ip holds it.
+ * First the addresses that are known (phone_address, a phone behind the connectivity module, the gateway), then a scan of
+ * the gateway's /24. text is a short reason for the screen when nothing was found. */
+int cl_net_find(u32 *ip, char *text, int cap)
+{
+  static u32 told_ip[8], seen_at; static int told_e[8], told_at, traced;
+  u32 cand[16], gate[6], scan[6], disc = 0;
+  int nc = 0, ng, nscan = 0, internal = 0, tried = 0;
+  text[0] = 0;
+  load();
+  if (!n.ok) { fmt(text, cap, "Wi-Fi is not ready."); return 0; }
+  firewall_permit(7240);
+  if (g_set.phone_address[0]) {
+    u32 a;
+    if (parse(g_set.phone_address, &a)) cand[nc++] = a;
+    else { fmt(text, cap, "phone_address in the settings is not an address."); return 0; }
+  }
+  ng = gateways(gate, (int)(sizeof gate / sizeof *gate));
+  for (int i = 0; i < ng; i++) if (is_internal(gate[i])) internal = 1;
+  if (internal) {
+    if (!traced || disc || GetTickCount() - seen_at >= TRACE_MS) {
+      u32 was = disc_ip;
+      disc_ip = discover_phone();
+      if (!traced || disc_ip != was) { traced = 1; seen_at = GetTickCount(); if (disc_ip) LOG("[net] the phone sits past the module; found it two hops out"); }
+    }
+    disc = disc_ip;
+    if (disc && nc < 16) cand[nc++] = disc;
+    for (int k = 0; k < (int)(sizeof known_phone / sizeof *known_phone) && nc < 16; k++) { u32 c; if (parse(known_phone[k], &c)) cand[nc++] = c; }
+    if (disc) scan[nscan++] = disc;
+    else for (int k = 0; k < (int)(sizeof known_phone / sizeof *known_phone) && nscan < 6; k++) { u32 c; if (parse(known_phone[k], &c)) scan[nscan++] = c; }
+  }
+  for (int i = 0; i < ng && nc < 16; i++) if (!is_internal(gate[i])) { cand[nc++] = gate[i]; if (nscan < 6) scan[nscan++] = gate[i]; }
+  for (int i = 0; i < nc; i++) {
+    int e = 0;
+    if (probe_one(cand[i], &e)) {
+      *ip = cand[i];
+      return 1;
+    }
+    tried = 1;
+    int k = 0;
+    while (k < 8 && told_ip[k] != cand[i]) k++;
+    if (k == 8) { k = told_at++ % 8; told_ip[k] = cand[i]; told_e[k] = -999; }
+    if (told_e[k] != e) { told_e[k] = e; LOG("[net] CarLife, network %d, port 7240: %s, error %d", i + 1, meaning(e), e); }
+    if (e == 10061) fmt(text, cap, "The phone is on the Wi-Fi, but it does not listen for CarLife. Open CarLife / Car+ / CarWith on the phone and choose the wireless connection to this car.");
+    else if (!text[0]) fmt(text, cap, "Wi-Fi: %s (error %d).", meaning(e), e);
+  }
+  if (!tried && !text[0]) fmt(text, cap, "The car is not in a Wi-Fi network. Join the phone's hotspot, or put the phone in the car's hotspot.");
+  for (int i = 0; i < nscan; i++) {
+    u32 hit = 0;
+    if (scan_subnet(scan[i], &hit)) { *ip = hit; return 1; }
+  }
+  if (!text[0]) fmt(text, cap, "No phone with CarLife on this Wi-Fi network. Open CarLife / Car+ / CarWith on the phone and choose the wireless connection to this car.");
+  return 0;
 }

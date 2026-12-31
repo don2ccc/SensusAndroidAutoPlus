@@ -64,6 +64,7 @@ Item {
     property int night0: 0                         // the colours of Android Auto itself, not of these pages
     property int mic: 1
     property int wireless: 1
+    property int carlife: 0                        // 1: CarLife+ (CarWith / Car+ / CarLife) on Wi-Fi instead of Android Auto
     property int display: 2
     property int fullScreen: 1                     // by itself, when it is opened and when the car starts
     property int oldUnit: 0                        // 1: an IHU 3.0
@@ -85,7 +86,7 @@ Item {
     property int pages: 0                          // 1: these pages although the phone's picture could be shown, from the small view's gear
 
     signal fullScreenAsked()
-    signal command(int what, int value)            // 1 try again, 2 back to Android Auto, 3 resolution (1280: upright, 720 x 1280), 4 fps, 5 size, 6 colours, 7 microphone, 8 wireless, 9 the decoder all the same, 10 a key, 11 the driver display, 12 its map, 13 the pages instead of the phone's picture, 14 full screen by itself, 15 the size in dpi, 16 how transparent the turn card on the live map is, 26 the song below that map
+    signal command(int what, int value)            // 1 try again, 2 back to Android Auto, 3 resolution (1280: upright, 720 x 1280), 4 fps, 5 size, 6 colours, 7 microphone, 8 wireless, 9 the decoder all the same, 10 a key, 11 the driver display, 12 its map, 13 the pages instead of the phone's picture, 14 full screen by itself, 15 the size in dpi, 16 how transparent the turn card on the live map is, 26 the song below that map, 27 connection: Android Auto or CarLife
     signal finger(int kind, int id, int x, int y)  // 0 down, 1 up, 2 moved, 3 that was all of a move; 1/10000 of the picture
 
     property bool full: layoutState === 4
@@ -178,7 +179,7 @@ Item {
             width: parent.width - 108; spacing: 10
             y: ((tile.song ? parent.height - 130 : parent.height) - height) / 2
             Text { width: parent.width; elide: Text.ElideRight; font.pixelSize: 40; color: plane.ink; textFormat: Text.PlainText
-                   text: tile.live ? "Android Auto" : plane.lacking ? "One thing is missing" : plane.head }
+                   text: tile.live ? (plane.carlife ? "CarLife" : "Android Auto") : plane.lacking ? "One thing is missing" : plane.head }
             Text { width: parent.width; visible: text !== ""; wrapMode: Text.WordWrap; maximumLineCount: 4; elide: Text.ElideRight; font.pixelSize: 26; color: plane.soft; textFormat: Text.PlainText
                    text: tile.live ? "Tap to open it" + (plane.phone !== "" ? ". " + plane.phone : "") : plane.lacking ? "Tap to see what" : plane.detail }
         }
@@ -208,11 +209,11 @@ Item {
                 }
                 Column {
                     anchors { left: badge.right; leftMargin: 24; right: parent.right; rightMargin: 24; verticalCenter: badge.verticalCenter }
-                    Text { text: plane.phone !== "" && plane.connected ? plane.phone : "Android Auto"; textFormat: Text.PlainText; width: parent.width; elide: Text.ElideRight; color: plane.soft; font.pixelSize: 24 }
+                    Text { text: plane.phone !== "" && plane.connected ? plane.phone : (plane.carlife ? "CarLife" : "Android Auto"); textFormat: Text.PlainText; width: parent.width; elide: Text.ElideRight; color: plane.soft; font.pixelSize: 24 }
                     Text {
                         width: parent.width; wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight; textFormat: Text.PlainText
                         text: plane.identity === 3 ? "No certificate could be loaded" : plane.identity === 2 ? "Your certificate cannot be used"
-                            : plane.videoBad ? "Connected, but there is no picture" : plane.stage === 6 && plane.projecting === 0 ? "Android Auto is connected" : plane.head
+                            : plane.videoBad ? "Connected, but there is no picture" : plane.stage === 6 && plane.projecting === 0 ? (plane.carlife ? "CarLife is connected" : "Android Auto is connected") : plane.head
                         color: plane.stage === 8 || plane.lacking || plane.videoBad ? plane.wrong : plane.ink; font.pixelSize: 36
                     }
                 }
@@ -250,7 +251,7 @@ Item {
                 Row {
                     x: 28; y: 322; spacing: 16; visible: !plane.lacking
                     Press { visible: plane.videoBad === 2; width: 300; strong: true; label: "Try anyway"; onHit: plane.command(9, 0) }
-                    Press { visible: plane.stage === 6 && (plane.projecting === 0 || plane.pages === 1) && plane.videoBad === 0; width: 360; strong: true; label: "Back to Android Auto"; onHit: plane.openPhone() }
+                    Press { visible: !plane.carlife && plane.stage === 6 && (plane.projecting === 0 || plane.pages === 1) && plane.videoBad === 0; width: 360; strong: true; label: "Back to Android Auto"; onHit: plane.openPhone() }
                     Press { width: 240; strong: plane.stage > 6; label: "Try again"; onHit: plane.command(1, 0) }
                 }
                 Column {                           // the one thing the user has to bring
@@ -282,7 +283,9 @@ Item {
                 anchors { top: status.bottom; topMargin: 16; bottom: parent.bottom }
                 width: parent.width; clip: true
                 Text { x: 28; y: 20; width: parent.width - 56; wrapMode: Text.WordWrap; color: plane.soft; font.pixelSize: 24; lineHeight: 1.15; textFormat: Text.PlainText
-                       text: "By cable: plug the phone in and unlock it." + " It does not matter if it is plugged in already. While this app is open, the car's own Android Auto leaves the phone alone."
+                       text: plane.carlife
+                           ? "CarLife over Wi-Fi: put the phone and the car in the same Wi-Fi network (join the car to the phone's hotspot, or the phone to the car's). On the phone open CarLife, Car+ or CarWith and start the wireless connection to this car."
+                           : "By cable: plug the phone in and unlock it." + " It does not matter if it is plugged in already. While this app is open, the car's own Android Auto leaves the phone alone."
                            + (plane.wireless ? "\n\nBy Wi-Fi: join the car to the phone's hotspot. In Android Auto's settings on the phone, tap Version ten times for the developer mode, then menu: Start head unit server." : "") }
             }
         }
@@ -299,7 +302,7 @@ Item {
             Item {
                 width: parent.width; height: 60
                 Text { anchors.verticalCenter: parent.verticalCenter; text: "Settings"; color: plane.ink; font.pixelSize: 38 }
-                Press { visible: plane.stage === 6 && plane.videoBad === 0; anchors.right: parent.right; width: 330; height: 60; strong: true; label: "Open Android Auto"; onHit: plane.openPhone() }
+                Press { visible: plane.stage === 6 && plane.videoBad === 0; anchors.right: parent.right; width: 330; height: 60; strong: true; label: plane.carlife ? "Open CarLife" : "Open Android Auto"; onHit: plane.openPhone() }
                 Press { objectName: "advancedOpen"; anchors.right: parent.right; anchors.rightMargin: plane.stage === 6 && plane.videoBad === 0 ? 342 : 0; width: 160; height: 60; label: "Advanced"; onHit: plane.advanced = true }
             }
             Card {                                 // how Android Auto looks
@@ -307,6 +310,7 @@ Item {
                 Column {
                     id: looks
                     y: 4; width: parent.width
+                    Choice { width: parent.width; height: rows.lineHeight; name: "Phone link"; values: [0, 1]; texts: ["Android Auto", "CarLife"]; now: plane.carlife; onPicked: plane.command(27, value) }
                     Choice { width: parent.width; height: rows.lineHeight; name: "Theme"; values: [0, 1, 2]; texts: ["Auto", "Light", "Dark"]; now: plane.night0; onPicked: plane.command(6, value) }
                     Choice { width: parent.width; height: rows.lineHeight; name: "Size"; values: [80, 100, 125, 0]; texts: ["Small", "Normal", "Large", plane.dpi > 0 ? plane.dpi + " dpi" : "DPI"]; now: plane.dpi > 0 ? 0 : plane.size; onPicked: plane.pickSize(value) }
                     Choice { width: parent.width; height: rows.lineHeight; name: "Resolution"; values: plane.oldUnit ? [480, 720, 1080] : [480, 720, 1080, 1280]; texts: ["480p", "720p", "1080p", "Portrait"]; now: plane.resolution; onPicked: { if (value !== now) { plane.command(3, value); plane.askAnew(); } } }

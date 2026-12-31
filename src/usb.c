@@ -349,6 +349,7 @@ static DWORD writer(void *unused)
 }
 void usb_wake(void) { if (wake) SetEvent(wake); }
 void usb_retry(void) { again = 1; }
+int usb_again_take(void) { int v = again; if (v) again = 0; return v; }
 
 static int reconnect(void)
 {
@@ -522,6 +523,11 @@ static DWORD reader(void *unused)
   took_before();
   thread_start("usb writer", writer, 0, 0, 245);
   for (;;) {
+    if (g_set.carlife) {                               /* CarLife+ (CarWith, Car+, CarLife+) over the Wi-Fi network; no certificate needed */
+      cl_run();
+      Sleep(600);
+      continue;
+    }
     if (!session_ready()) {                            /* without it no phone talks to us; until then all is left to the car's own app */
       ui_link(0, "No certificate could be loaded", "");
       again = 0;

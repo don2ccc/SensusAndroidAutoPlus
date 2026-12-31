@@ -16,6 +16,7 @@ Android Auto+ (AAProdigy until 0.1.3) is under the GPL 3.0 (`LICENSE`), the lice
 | `third_party/ffmpeg/` | [FFmpeg](https://ffmpeg.org) 7.1.6 (the FFmpeg developers, see `third_party/ffmpeg/CREDITS`): its H.264 decoder, unmodified files. `ihu/h264/`, which puts it into the program, is ours | LGPL 2.1 or later, see `third_party/ffmpeg/COPYING.LGPLv2.1` |
 | `core/aac_tables.h` | the code books and bands of AAC, taken from `libavcodec/aactab.c` of the same FFmpeg 7.1.6 (Oded Shimon, Maxim Gavrilov) and put into another form. The decoder that uses them, `core/aac.c`, is ours | LGPL 2.1 or later, see `third_party/ffmpeg/COPYING.LGPLv2.1` |
 | `ihu/openihu/` | [OpenIHU](https://github.com/x119/OpenIHU) (X119) | MIT, see `ihu/openihu/LICENSE` |
+| `core/carlife.c`, `core/carlife.h`, `core/carlife_key.h`, `src/carlife_session.c`, `tests/carlife_probe.py`: the head unit's side of Baidu CarLife+ | the message numbers, the handshake order and the field layouts were read from [taksssss/carone](https://github.com/taksssss/carone) (GPL 3.0); its Kotlin code is not used, these files are written anew in C / Python for this unit. Facts about the wireless discovery were compared with [deku772/QPlay](https://github.com/deku772/QPlay) (AGPL 3.0), no code of it is used | here GPL 3.0 |
 
 The one bundled certificate is the public, shared head unit certificate reused from OpenAuto Prodigy (above), not a secret and not taken from Volvo. No Volvo file or key, and no
 private key of the car owner, is in it. "Android Auto" is a trademark of Google.
