@@ -29,7 +29,7 @@ static u8 tmp_rx[32768];
 
 static volatile int vw, vh;                            /* the phone's picture size */
 static int video_on, first_frame;
-static int audio_on[3], focus_asked;
+static int audio_on[3], focus_asked, playing_seen;
 static int touch_id = -1;
 static char fail_why[180];
 
@@ -77,6 +77,15 @@ static void on_video_frame(void *ctx, const u8 *p, u32 n, u32 ts)
   }
   video_push(p, n, ts, 0);
 }
+/* The phone has no audio focus of its own: the car's sound is asked for when it starts to play, and anew when the
+ * user presses Play or the phone starts again after the car had paused it. sound.c answers through
+ * session_audio_focus -> cl_focus_in: a loss pauses the phone, a gain plays on. */
+static void ask_sound(const char *why)
+{
+  focus_asked = 1;
+  LOG("[cl] asking the car for its sound (%s)", why);
+  sound_focus(AA_FOCUS_GAIN);
+}
 static void on_audio(void *ctx, int stream, const u8 *pcm, u32 n)
 {
   (void)ctx;
@@ -86,11 +95,7 @@ static void on_audio(void *ctx, int stream, const u8 *pcm, u32 n)
     LOG("[cl] sound stream %d starts", stream);
     sound_stream(stream, 1);
   }
-  if (!focus_asked) {
-    focus_asked = 1;
-    LOG("[cl] asking the car for its sound");
-    sound_focus(AA_FOCUS_GAIN);
-  }
+  if (!focus_asked) ask_sound("the phone plays");
   sound_data(stream, pcm, n);
 }
 static void on_event(void *ctx, int ev, int a, int b, const char *text)
@@ -102,7 +107,7 @@ static void on_event(void *ctx, int ev, int a, int b, const char *text)
     else if (a == CL_AUTH) ui_carlife(2, 1, "CarLife", "The phone is checking this car ...");
     else if (a == CL_ENCRYPT) ui_carlife(3, 1, "CarLife", "Securing the connection ...");
     else if (a == CL_HANDSHAKE) ui_carlife(4, 1, "CarLife", "Telling the phone about the screen ...");
-    else if (a == CL_RUNNING) ui_carlife(AA_RUNNING, 1, "CarLife", "");
+    else if (a == CL_RUNNING) { sound_runs(); ui_carlife(AA_RUNNING, 1, "CarLife", ""); }
     else if (a == CL_ENDED) { ui_carlife_video(0); ui_carlife(7, 1, "Disconnected", text ? text : ""); }
     else if (a == CL_FAILED) {
       ui_carlife_video(0);
@@ -138,7 +143,11 @@ static void on_event(void *ctx, int ev, int a, int b, const char *text)
     ui_carlife_song(title, artist);
     break; }
   case CL_EV_PLAYING:
+    sound_playing(a);
     ui_carlife_playing(a);
+    /* the phone started to play again: the car may have paused it, and it asks for nothing by itself */
+    if (a && !playing_seen && focus_asked && !sound_ours) ask_sound("the phone plays again");
+    playing_seen = a != 0;
     break;
   }
 }
@@ -273,10 +282,29 @@ int cl_touch_in(int kind, int id, int x, int y)
 }
 int cl_key_in(int code)
 {
+  int plays = 0;
   lock_in(&lk);
-  if (core) cl_key(core, code);
+  if (core) {
+    int key_plays = code == AA_KEY_PLAY || code == AA_KEY_PAUSE || code == AA_KEY_PLAY_PAUSE;
+    if (key_plays) playing_seen = 1;                   /* the key is answered below: the phone's own word on it need not ask a second time */
+    cl_key(core, code);
+    plays = (code == AA_KEY_PLAY || code == AA_KEY_PLAY_PAUSE) && cl_playing(core);
+  }
   lock_out(&lk);
+  if (plays) ask_sound("play was pressed");            /* the phone asks for nothing: the car's sound is asked for here */
   return 1;
+}
+/* sound.c tells what the car answered to the phone's wish (session_audio_focus). CarLife has no focus protocol of its
+ * own: the car took its sound -> pause the phone (0x20); the sound is ours again -> play on if the car had paused it (0x1f). */
+void cl_focus_in(int state, int by_itself)
+{
+  (void)by_itself;
+  lock_in(&lk);
+  if (core) {
+    if (state == AA_FOCUS_GAIN) cl_play(core);
+    else if (state == AA_FOCUS_LOSS) cl_pause(core);
+  }
+  lock_out(&lk);
 }
 void cl_video_again_in(void)
 {
@@ -311,7 +339,7 @@ static void carlife_picture_size(int *pw, int *ph)
 static void reset_state(void)
 {
   active = 0; broken = 0; auth_refused = 0;
-  vw = vh = 0; video_on = 0; first_frame = 0; focus_asked = 0; touch_id = -1;
+  vw = vh = 0; video_on = 0; first_frame = 0; focus_asked = 0; playing_seen = 1; touch_id = -1;      /* the phone's first word on playing is not "again": on_audio asks for the sound then */
   for (int i = 0; i < 3; i++) audio_on[i] = 0;
   for (int i = 0; i < CL_CHANNELS; i++) { sock[i] = NOSOCK; rx_len[i] = 0; }
   fail_why[0] = 0;
@@ -321,13 +349,18 @@ int cl_run(void)
 {
   static int auto_nonce;                               /* authentication refused with the hex nonce: try the time one after */
   static int inited;
+  static int misses;                                   /* rounds in a row that found no phone: the subnet is searched less and less often */
+  static u32 last_call;
   int nonce = g_set.carlife_nonce ? 1 : auto_nonce;
   int failed = 0, retry = 0;
   char why[260];
   char end_why[200];
   u32 ip = 0;
+  u32 now0 = GetTickCount();
 
   if (!inited) { inited = 1; lock_init(&lk); }
+  if (last_call && now0 - last_call > 60000) misses = 0;      /* CarLife was off for a while: the first look is a first one again */
+  last_call = now0 | 1;
   reset_state();
   stop_asked = 0;
   end_why[0] = 0;
@@ -337,9 +370,18 @@ int cl_run(void)
   if (!cl_net_find(&ip, why, sizeof why)) {
     if (why[0]) ui_carlife(1, 0, "Connect your phone", why);
     LOG("[cl] no phone found: %s", why);
-    Sleep(700);
+    /* Wait longer after each round that found nothing, so that the whole subnet is not tried every few seconds;
+     * "Try again" looks at once. */
+    u32 wait = 2000u << (misses < 4 ? misses : 4);      /* 2, 4, 8, 16, 32 s */
+    if (misses < 100) misses++;
+    u32 from = GetTickCount();
+    while (g_set.carlife && (int)(GetTickCount() - from) < (int)wait) {
+      if (usb_again_take()) { misses = 0; break; }
+      Sleep(100);
+    }
     return 0;
   }
+  misses = 0;
   LOG("[cl] a phone with CarLife was found on the network");
   ui_carlife(1, 1, "Phone found", "CarLife: connecting to the phone ...");
   if (!dial_all(ip, why, sizeof why)) {
